@@ -3,16 +3,42 @@
 @tailwind utilities;
 
 :root {
-  --background: #09090b; /* zinc-950 */
-  --foreground: #fafafa; /* zinc-50 */
+  --app-bg: #09131a;
+  --app-bg-soft: #10202a;
+  --app-bg-deep: #040a0f;
+  --app-panel: rgba(10, 18, 25, 0.82);
+  --app-panel-strong: rgba(8, 15, 20, 0.94);
+  --app-border: rgba(167, 214, 255, 0.14);
+  --app-fg: #ecf7ff;
+  --app-fg-muted: rgba(236, 247, 255, 0.66);
+  --app-accent: #7ee0c3;
+  --app-accent-strong: #ffbf69;
+  --app-danger: #ff8a7a;
+}
+
+html {
+  background:
+    radial-gradient(circle at 8% 4%, rgba(126, 224, 195, 0.16), transparent 22%),
+    radial-gradient(circle at 90% 7%, rgba(255, 191, 105, 0.14), transparent 18%),
+    radial-gradient(circle at 50% 100%, rgba(120, 180, 255, 0.08), transparent 28%),
+    linear-gradient(180deg, #0a151c 0%, #09131a 48%, #040a0f 100%);
+}
+
+html,
+body {
+  min-height: 100%;
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: 'Inter', system-ui, sans-serif;
+  color: var(--app-fg);
+  background: transparent;
+  font-family: "Space Grotesk", "Avenir Next", "Segoe UI", sans-serif;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
 }
 
 /* Scrollbar styling */
@@ -30,31 +56,6 @@ body {
   background: #3f3f46; /* zinc-700 */
 }
 
-/* Beautiful blurred glass components */
-.glass-nav {
-  background: rgba(9, 9, 11, 0.7);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.safe-area-top {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 0.85rem);
-}
-
-.safe-area-bottom {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
-}
-
-.glass-chat {
-  background: rgba(24, 24, 27, 0.4); /* zinc-900 / 40% */
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
-}
-
-/* Smooth fade in */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }

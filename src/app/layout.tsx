@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "OmniShapeAgent",
-  description: "Local AI agent with persistent memory, tool use, and vision.",
+  title: "MiniShapeAgent",
+  description: "Physics-only automata lab for building articulated bots and training them with in-browser machine learning.",
 };
 
 export const viewport: Viewport = {
@@ -21,7 +21,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col bg-[var(--app-bg)]">{children}</body>
     </html>
   );
 }

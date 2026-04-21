@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useCallback } from "react";
+import { getStoredController, saveStoredController } from '@/lib/mini-shape-storage';
 import type { PhysicsCmd } from '@/lib/physics-types';
 
 // ── Command protocol ─────────────────────────────────────────────────────────
@@ -219,10 +220,12 @@ export default function PhysicsSimulator({
   width,
   height,
   commands,
+  onStateChange,
 }: {
   width: number;
   height: number;
   commands: PhysicsCmd[];
+  onStateChange?: (state: object) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const processedRef = useRef<Set<string>>(new Set());
@@ -268,12 +271,12 @@ export default function PhysicsSimulator({
     physicsRules: { ...DEFAULT_PHYSICS_RULES },
     simTime: 0,
     combatHitCooldowns: new Map(),
-    gravity: null as any, // set after THREE loads
+    gravity: null as unknown as import("three").Vector3,
     animId: null, lastTime: 0,
     fpsFrames: 0, fpsTime: 0, fps: 0,
     orbitActive: false, orbitLastX: 0, orbitLastY: 0,
     orbitTheta: 0.6, orbitPhi: 0.42, orbitRadius: 18,
-    orbitTarget: null as any,
+    orbitTarget: null as unknown as import("three").Vector3,
     groundMesh: null,
     trainingLog: [],
     activeController: null,
@@ -842,11 +845,7 @@ export default function PhysicsSimulator({
         combatantCount: Object.keys(combatantState).length,
         timestamp: Date.now(),
       };
-      fetch('/api/physics-state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(statePayload),
-      }).catch(() => {});
+      onStateChange?.(statePayload);
     };
 
     for (const cmd of commandsRef.current) {
@@ -1397,7 +1396,7 @@ export default function PhysicsSimulator({
 
           let rewardFn: (creature: object, step: number) => number;
           try {
-            rewardFn = new Function("creature", "step", `return (${rewardSrc})(creature, step)`) as any;
+            rewardFn = new Function("creature", "step", `return (${rewardSrc})(creature, step)`) as unknown as (creature: object, step: number) => number;
           } catch (e) {
             console.warn("[PhysicsSimulator] Invalid reward function:", e);
             s.trainingLog.push("ERROR: invalid reward function");
@@ -1448,11 +1447,6 @@ export default function PhysicsSimulator({
 
           s.trainingLog.push(`Done! Best reward: ${bestReward.toFixed(2)}. Installed trained controller on ${hingeIds.length} live hinges for root '${rootId}'.`);
           console.info("[PhysicsSimulator] Training complete. Best reward:", bestReward.toFixed(2));
-          fetch('/api/physics-state', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trainingLog: s.trainingLog, bestReward, trainedRootId: rootId, trainedHinges: hingeIds, timestamp: Date.now() }),
-          }).catch(() => {});
           shouldPublishState = true;
           break;
         }
@@ -1471,11 +1465,8 @@ export default function PhysicsSimulator({
             ...activeController,
             controllerId,
           });
-          fetch('/api/physics-controller', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'save',
+          try {
+            saveStoredController({
               controllerId,
               controller: payload,
               performanceScore: payload.bestReward ?? 0,
@@ -1485,25 +1476,16 @@ export default function PhysicsSimulator({
                 hingeIds: payload.hingeIds,
                 networkSizes: payload.network.sizes,
               },
-            }),
-          })
-            .then((response) => response.json())
-            .then((result) => {
-              if (result?.error) {
-                s.trainingLog.push(`ERROR: failed to save controller '${controllerId}': ${result.error}`);
-              } else {
-                const updated = { ...activeController, controllerId };
-                s.activeControllers.set(updated.rootId, updated);
-                s.activeController = updated;
-                s.primaryControllerRootId = updated.rootId;
-                s.trainingLog.push(`Saved controller '${controllerId}' to ${result.filepath ?? 'weights store'}.`);
-              }
-              publishState();
-            })
-            .catch((error) => {
-              s.trainingLog.push(`ERROR: failed to save controller '${controllerId}': ${String(error)}`);
-              publishState();
             });
+            const updated = { ...activeController, controllerId };
+            s.activeControllers.set(updated.rootId, updated);
+            s.activeController = updated;
+            s.primaryControllerRootId = updated.rootId;
+            s.trainingLog.push(`Saved controller '${controllerId}' to browser storage.`);
+          } catch (error) {
+            s.trainingLog.push(`ERROR: failed to save controller '${controllerId}': ${String(error)}`);
+          }
+          publishState();
           break;
         }
 
@@ -1516,52 +1498,48 @@ export default function PhysicsSimulator({
           }
           const requestedRootId = cmd.controllerRootId;
           const requestedHinges = cmd.trainedHinges;
-          fetch(`/api/physics-controller?id=${encodeURIComponent(cmd.controllerId)}`)
-            .then((response) => response.json())
-            .then((result) => {
-              if (result?.error || !result?.controller) {
-                s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' could not be loaded.`);
-                publishState();
-                return;
-              }
-              const loaded = result.controller as SerializedPhysicsController;
-              const rootId = resolveRootId(requestedRootId ?? loaded.rootId, cmd.combatantId) ?? selectRootObjectId(s.objects, s.hinges);
-              if (!rootId || !s.objects.has(rootId)) {
-                s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' loaded, but root '${rootId ?? 'unknown'}' is not present in the scene.`);
-                publishState();
-                return;
-              }
-              const hingeIds = Array.isArray(requestedHinges) && requestedHinges.length > 0
-                ? requestedHinges.filter((hingeId) => s.hinges.has(hingeId))
-                : (loaded.hingeIds ?? []).filter((hingeId) => s.hinges.has(hingeId));
-              const resolvedHinges = hingeIds.length > 0 ? hingeIds : controlledHingeIdsForRoot(rootId, s.hinges);
-              const net = deserializeNeuralNet(loaded.network);
-              if (net.sizes[net.sizes.length - 1] !== resolvedHinges.length) {
-                s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' expects ${net.sizes[net.sizes.length - 1]} hinge outputs, but the scene exposes ${resolvedHinges.length}.`);
-                publishState();
-                return;
-              }
-              const combatantId = cmd.combatantId ?? Array.from(s.combatants.values()).find((combatant) => combatant.rootId === rootId)?.id;
-              s.activeController = {
-                controllerId: loaded.controllerId ?? cmd.controllerId,
-                combatantId,
-                rootId,
-                hingeIds: resolvedHinges,
-                net,
-                step: 0,
-                maxMotorSpeed: loaded.maxMotorSpeed ?? 7,
-                baseMotorForce: loaded.baseMotorForce ?? 45,
-                bestReward: loaded.bestReward,
-              };
-              s.activeControllers.set(rootId, s.activeController);
-              s.primaryControllerRootId = rootId;
-              s.trainingLog.push(`Loaded controller '${cmd.controllerId}' onto root '${rootId}' with ${resolvedHinges.length} hinges.`);
+          try {
+            const loaded = getStoredController(cmd.controllerId) as SerializedPhysicsController | null;
+            if (!loaded) {
+              s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' could not be loaded.`);
               publishState();
-            })
-            .catch((error) => {
-              s.trainingLog.push(`ERROR: failed to load controller '${cmd.controllerId}': ${String(error)}`);
+              break;
+            }
+            const rootId = resolveRootId(requestedRootId ?? loaded.rootId, cmd.combatantId) ?? selectRootObjectId(s.objects, s.hinges);
+            if (!rootId || !s.objects.has(rootId)) {
+              s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' loaded, but root '${rootId ?? 'unknown'}' is not present in the scene.`);
               publishState();
-            });
+              break;
+            }
+            const hingeIds = Array.isArray(requestedHinges) && requestedHinges.length > 0
+              ? requestedHinges.filter((hingeId) => s.hinges.has(hingeId))
+              : (loaded.hingeIds ?? []).filter((hingeId) => s.hinges.has(hingeId));
+            const resolvedHinges = hingeIds.length > 0 ? hingeIds : controlledHingeIdsForRoot(rootId, s.hinges);
+            const net = deserializeNeuralNet(loaded.network);
+            if (net.sizes[net.sizes.length - 1] !== resolvedHinges.length) {
+              s.trainingLog.push(`ERROR: controller '${cmd.controllerId}' expects ${net.sizes[net.sizes.length - 1]} hinge outputs, but the scene exposes ${resolvedHinges.length}.`);
+              publishState();
+              break;
+            }
+            const combatantId = cmd.combatantId ?? Array.from(s.combatants.values()).find((combatant) => combatant.rootId === rootId)?.id;
+            s.activeController = {
+              controllerId: loaded.controllerId ?? cmd.controllerId,
+              combatantId,
+              rootId,
+              hingeIds: resolvedHinges,
+              net,
+              step: 0,
+              maxMotorSpeed: loaded.maxMotorSpeed ?? 7,
+              baseMotorForce: loaded.baseMotorForce ?? 45,
+              bestReward: loaded.bestReward,
+            };
+            s.activeControllers.set(rootId, s.activeController);
+            s.primaryControllerRootId = rootId;
+            s.trainingLog.push(`Loaded controller '${cmd.controllerId}' onto root '${rootId}' with ${resolvedHinges.length} hinges.`);
+          } catch (error) {
+            s.trainingLog.push(`ERROR: failed to load controller '${cmd.controllerId}': ${String(error)}`);
+          }
+          publishState();
           break;
         }
 
@@ -1600,7 +1578,7 @@ export default function PhysicsSimulator({
           try {
             rewardFn = new Function('creature', 'step', `return (${cmd.rewardFn ?? "(c) => c.pos ? c.pos[0] - 0.2 * Math.abs(c.vel?.[1] ?? 0) + 0.5 * (c.up?.[1] ?? 0) - (c.fallen ? 4 : 0) : 0"})(creature, step)`) as (creature: object, step: number) => number;
           } catch {
-            rewardFn = ((creature: Record<string, any>) => creature.pos ? creature.pos[0] : 0) as (creature: object, step: number) => number;
+            rewardFn = ((creature: { pos?: number[] }) => creature.pos ? creature.pos[0] : 0) as (creature: object, step: number) => number;
           }
           const evaluation = evaluateNetworkOnCreature(
             activeController.net,
@@ -1633,7 +1611,7 @@ export default function PhysicsSimulator({
     if (shouldPublishState) {
       publishState();
     }
-  }, [updateCamera]);
+  }, [onStateChange, refreshGroundMesh, removeObject, updateCamera]);
 
   // ── Main setup effect ──────────────────────────────────────────────────────
 
